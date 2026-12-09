@@ -57,6 +57,20 @@ export function isRateLimited(error: unknown): boolean {
 }
 
 /**
+ * Whether `error`, or any error it wraps through `cause`, is a spent rate
+ * limit (``isRateLimited``). The comment writers wrap GitHub's refusal in their
+ * own message and keep it as the cause.
+ */
+export function isRateLimitedAnywhere(error: unknown): boolean {
+  let e: unknown = error
+  for (let depth = 0; e && depth < 8; depth++) {
+    if (isRateLimited(e)) return true
+    e = (e as { cause?: unknown }).cause
+  }
+  return false
+}
+
+/**
  * Whether a GraphQL response that resolved (HTTP 200) reports a spent budget:
  * GitHub answers a spent GraphQL budget with an `errors` entry of type
  * RATE_LIMITED, not with a 403.

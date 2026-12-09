@@ -48272,6 +48272,20 @@ function isRateLimited(error) {
     return (String(remaining) === '0' || /rate limit/i.test(String(e.message || '')));
 }
 /**
+ * Whether `error`, or any error it wraps through `cause`, is a spent rate
+ * limit (``isRateLimited``). The comment writers wrap GitHub's refusal in their
+ * own message and keep it as the cause.
+ */
+function isRateLimitedAnywhere(error) {
+    let e = error;
+    for (let depth = 0; e && depth < 8; depth++) {
+        if (isRateLimited(e))
+            return true;
+        e = e.cause;
+    }
+    return false;
+}
+/**
  * Whether a GraphQL response that resolved (HTTP 200) reports a spent budget:
  * GitHub answers a spent GraphQL budget with an `errors` entry of type
  * RATE_LIMITED, not with a 403.
@@ -49442,7 +49456,7 @@ async function applyCommentOperation(operation) {
     }
 }
 function commentOperationError(error) {
-    return new Error(`Error occured when creating or editing the comments of the pull request: ${errorMessage(error)}`);
+    return new Error(`Error occured when creating or editing the comments of the pull request: ${errorMessage(error)}`, { cause: error });
 }
 /**
  * Re-fetch the canonical bot marker immediately before a comment write. A
@@ -49504,7 +49518,7 @@ async function createComment(signed, committerMap) {
         body: commentContent(signed, committerMap)
     })
         .catch(error => {
-        throw new Error(`Error occured when creating a pull request comment: ${errorMessage(error)}`);
+        throw new Error(`Error occured when creating a pull request comment: ${errorMessage(error)}`, { cause: error });
     });
 }
 async function updateComment(signed, committerMap, claBotComment) {
@@ -49524,7 +49538,7 @@ async function updateComment(signed, committerMap, claBotComment) {
         return response.data;
     }
     catch (error) {
-        throw new Error(`Error occured when updating the pull request comment: ${errorMessage(error)}`);
+        throw new Error(`Error occured when updating the pull request comment: ${errorMessage(error)}`, { cause: error });
     }
 }
 async function getComment(comments) {
@@ -50000,6 +50014,7 @@ function isCurrentSignature(comment) {
 
 
 
+
 async function setupClaCheck() {
     // A caller may use this output to authorize a follow-up check refresh. Keep
     // it false unless this run actually persists a newly accepted signature.
@@ -50058,7 +50073,19 @@ async function setupClaCheck() {
             // Publish an all-signed status only after any new signatures are
             // revalidated and persisted. A rejected comment leaves the last trusted
             // bot status unchanged.
-            await commentPlan.apply();
+            try {
+                await commentPlan.apply();
+            }
+            catch (err) {
+                // The verdict came from reads (ledger, commits, comments). A comment
+                // write that GITHUB_TOKEN's spent budget refused past the wait cap
+                // changes no signature, so it warns; the check stays green
+                // (manaflow-ai/cmux#78517, run 48293107810: reset 1564 s away). Any
+                // other write failure still fails the check.
+                if (!isRateLimitedAnywhere(err))
+                    throw err;
+                warning(`All contributors have signed; the CLA comment was not updated because GITHUB_TOKEN's budget is spent: ${errorMessage(err)}`);
+            }
             if (openerMismatch?.hardFail) {
                 setFailed(openerMismatchError(openerMismatch));
                 return;

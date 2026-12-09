@@ -166,7 +166,8 @@ async function applyCommentOperation(
 
 function commentOperationError(error: unknown): Error {
   return new Error(
-    `Error occured when creating or editing the comments of the pull request: ${errorMessage(error)}`
+    `Error occured when creating or editing the comments of the pull request: ${errorMessage(error)}`,
+    { cause: error }
   )
 }
 
@@ -246,7 +247,8 @@ async function createComment(
     })
     .catch(error => {
       throw new Error(
-        `Error occured when creating a pull request comment: ${errorMessage(error)}`
+        `Error occured when creating a pull request comment: ${errorMessage(error)}`,
+        { cause: error }
       )
     })
 }
@@ -271,7 +273,8 @@ async function updateComment(
     return response.data
   } catch (error) {
     throw new Error(
-      `Error occured when updating the pull request comment: ${errorMessage(error)}`
+      `Error occured when updating the pull request comment: ${errorMessage(error)}`,
+      { cause: error }
     )
   }
 }
