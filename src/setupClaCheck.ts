@@ -21,6 +21,7 @@ import prCommentSetup, {
   preparePrComment
 } from './pullrequest/pullRequestComment'
 import { errorMessage, errorStatus } from './shared/errors'
+import { isRateLimitedAnywhere } from './octokit'
 import {
   getExpectedSigningComment,
   requireOpenerAsAuthor
@@ -143,7 +144,19 @@ export async function setupClaCheck() {
       // Publish an all-signed status only after any new signatures are
       // revalidated and persisted. A rejected comment leaves the last trusted
       // bot status unchanged.
-      await commentPlan.apply()
+      try {
+        await commentPlan.apply()
+      } catch (err) {
+        // The verdict came from reads (ledger, commits, comments). A comment
+        // write that GITHUB_TOKEN's spent budget refused past the wait cap
+        // changes no signature, so it warns; the check stays green
+        // (manaflow-ai/cmux#78517, run 48293107810: reset 1564 s away). Any
+        // other write failure still fails the check.
+        if (!isRateLimitedAnywhere(err)) throw err
+        core.warning(
+          `All contributors have signed; the CLA comment was not updated because GITHUB_TOKEN's budget is spent: ${errorMessage(err)}`
+        )
+      }
       if (openerMismatch?.hardFail) {
         core.setFailed(openerMismatchError(openerMismatch))
         return

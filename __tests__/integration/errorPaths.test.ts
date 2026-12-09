@@ -227,6 +227,83 @@ describe('error paths', () => {
     watch.restore()
   })
 
+  it('passes with a warning when a spent GITHUB_TOKEN budget refuses the all-signed comment', async () => {
+    // manaflow-ai/cmux#78517 (run 48293107810): every author had signed, the
+    // comment write met a reset 1564 s away, past the wait cap, and the check
+    // went red on a write that records nothing.
+    process.env.CLA_RATE_LIMIT_MAX_WAIT_SECONDS = '0'
+    const watch = watchCore()
+    const repository = fake.repo('acme', 'widgets')
+    repository.addPullRequest({
+      number: 7,
+      head: { sha: 'headsha', ref: 'feature/cla' },
+      commits: [{ author: { login: 'alice', id: 1001 } }]
+    })
+    repository.setFile('signatures/v1/cla.json', {
+      signedContributors: [
+        {
+          name: 'alice',
+          id: 1001,
+          comment_id: 1,
+          created_at: '2026-01-01T00:00:00Z',
+          repoId: repository.state.id,
+          pullRequestNo: 1
+        }
+      ]
+    })
+    repository.addComment(7, {
+      body: '**CLA Assistant Lite bot**: please sign',
+      user: { login: 'github-actions[bot]', id: 41898282, type: 'Bot' }
+    })
+    const refusal = {
+      status: 403,
+      body: JSON.stringify({
+        message: 'API rate limit exceeded for installation ID 1.'
+      }),
+      headers: {
+        'x-ratelimit-remaining': '0',
+        'x-ratelimit-reset': String(Math.floor(Date.now() / 1000) + 1564)
+      },
+      times: 1000
+    }
+    fake.injectFailure({
+      method: 'PATCH',
+      pathPattern: /\/repos\/acme\/widgets\/issues\/comments\/\d+$/,
+      ...refusal
+    })
+    fake.injectFailure({
+      method: 'POST',
+      pathPattern: /\/repos\/acme\/widgets\/issues\/\d+\/comments$/,
+      ...refusal
+    })
+
+    setContext({
+      owner: 'acme',
+      repo: 'widgets',
+      issueNumber: 7,
+      actor: 'alice',
+      eventName: 'pull_request_target',
+      payload: {
+        pull_request: { number: 7, state: 'open' },
+        repository: { id: repository.state.id },
+        action: 'synchronize'
+      }
+    })
+
+    try {
+      await runAction()
+    } finally {
+      delete process.env.CLA_RATE_LIMIT_MAX_WAIT_SECONDS
+    }
+
+    expect(watch.failures).toEqual([])
+    expect(watch.warnings.join('\n')).toMatch(
+      /All contributors have signed; the CLA comment was not updated/
+    )
+    expect(watch.outputs).toContainEqual(['cla_passed', true])
+    watch.restore()
+  })
+
   it('does not call the Actions rerun API after a comment signature', async () => {
     const watch = watchCore()
     fake.repo('acme', 'widgets').addPullRequest({
