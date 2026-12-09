@@ -491,6 +491,13 @@ Do not configure `PERSONAL_ACCESS_TOKEN` when signatures stay in the current rep
         </a>
     </td>
     <td align="center">
+        <a href="https://github.com/teamleaderleo">
+            <img src="https://avatars.githubusercontent.com/u/13091533?v=4" width="100;" alt="teamleaderleo"/>
+            <br />
+            <sub><b>Leo</b></sub>
+        </a>
+    </td>
+    <td align="center">
         <a href="https://github.com/nwalters512">
             <img src="https://avatars.githubusercontent.com/u/1476544?v=4" width="100;" alt="nwalters512"/>
             <br />
@@ -503,15 +510,15 @@ Do not configure `PERSONAL_ACCESS_TOKEN` when signatures stay in the current rep
             <br />
             <sub><b>Rokas Kupstys</b></sub>
         </a>
-    </td>
+    </td></tr>
+<tr>
     <td align="center">
         <a href="https://github.com/shunkakinoki">
             <img src="https://avatars.githubusercontent.com/u/39187513?v=4" width="100;" alt="shunkakinoki"/>
             <br />
             <sub><b>Shun Kakinoki</b></sub>
         </a>
-    </td></tr>
-<tr>
+    </td>
     <td align="center">
         <a href="https://github.com/simonmeggle">
             <img src="https://avatars.githubusercontent.com/u/1897410?v=4" width="100;" alt="simonmeggle"/>
@@ -546,15 +553,15 @@ Do not configure `PERSONAL_ACCESS_TOKEN` when signatures stay in the current rep
             <br />
             <sub><b>Knanao</b></sub>
         </a>
-    </td>
+    </td></tr>
+<tr>
     <td align="center">
         <a href="https://github.com/tada5hi">
             <img src="https://avatars.githubusercontent.com/u/13162758?v=4" width="100;" alt="tada5hi"/>
             <br />
             <sub><b>Peter</b></sub>
         </a>
-    </td></tr>
-<tr>
+    </td>
     <td align="center">
         <a href="https://github.com/wh201906">
             <img src="https://avatars.githubusercontent.com/u/62299611?v=4" width="100;" alt="wh201906"/>
