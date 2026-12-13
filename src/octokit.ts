@@ -6,6 +6,7 @@ export type Octokit = ReturnType<typeof getOctokit>
 
 let defaultClient: Octokit | undefined
 let patClient: Octokit | undefined
+let commentClient: Octokit | undefined
 
 function readEnvToken(name: string): string {
   const v = process.env[name]
@@ -282,6 +283,45 @@ export function getDefaultOctokitClient(): Octokit {
   return defaultClient
 }
 
+/**
+ * The App whose installation token, CLA_COMMENT_TOKEN, writes the CLA bot
+ * comment on its own budget instead of GITHUB_TOKEN's (manaflow-ai/cmux#82265,
+ * 2026-12-13: "API rate limit exceeded for installation" on POST
+ * issues/comments while every read had moved to CLA_READ_TOKEN). Its bot
+ * login, CLA_COMMENT_BOT_LOGIN (`<app-slug>[bot]`), is the second identity the
+ * marker-comment check trusts, besides github-actions[bot]; it is trusted
+ * even in a run with no CLA_COMMENT_TOKEN (a fork head, where the workflow
+ * mints nothing), so that run finds the App's comment instead of adding one.
+ * Undefined unless the login names a bot.
+ */
+export function getCommentBotLogin(): string | undefined {
+  const login = (process.env.CLA_COMMENT_BOT_LOGIN || '').trim().toLowerCase()
+  return /^[a-z0-9][a-z0-9-]*\[bot\]$/.test(login) ? login : undefined
+}
+
+/**
+ * The client that writes a comment authored by `author` (or a new comment,
+ * when `author` is undefined): CLA_COMMENT_TOKEN when it is set and its bot
+ * is trusted and is the author (or the comment is new); GITHUB_TOKEN
+ * otherwise, as before, so a github-actions[bot] comment is still edited by
+ * github-actions[bot].
+ */
+export function getCommentOctokitClient(author?: string): Octokit {
+  const token = (process.env.CLA_COMMENT_TOKEN || '').trim()
+  const login = getCommentBotLogin()
+  if (!token || !login) return getDefaultOctokitClient()
+  if (author !== undefined && author.toLowerCase() !== login) {
+    return getDefaultOctokitClient()
+  }
+  if (!commentClient) {
+    commentClient = withReadFallback(
+      buildOctokit(token),
+      process.env.CLA_READ_TOKEN
+    )
+  }
+  return commentClient
+}
+
 export function getPATOctokit(): Octokit {
   if (!patClient) {
     const token = process.env.PERSONAL_ACCESS_TOKEN
@@ -324,6 +364,7 @@ export function isPersonalAccessTokenPresent(): boolean {
 export function _resetOctokitClientsForTests(): void {
   defaultClient = undefined
   patClient = undefined
+  commentClient = undefined
   readFallbackNoted = false
   waitedMs = 0
   clock = realClock
