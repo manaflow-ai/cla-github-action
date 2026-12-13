@@ -94,6 +94,49 @@ function dynamicBotCommentInterceptors(
     .times(patchTimes)
 }
 
+// The comment App (CLA_COMMENT_TOKEN, CLA_COMMENT_BOT_LOGIN): manaflow-ai/cmux#82265,
+// 2026-12-13, failed "API rate limit exceeded for installation" on POST
+// issues/comments, the one write still on GITHUB_TOKEN.
+const APP_LOGIN = 'manaflow-glaeda-route[bot]'
+const APP_BOT = { login: APP_LOGIN, id: 5067688, type: 'Bot' }
+
+function appBotInterceptor(http: MockAgentHarness, times: number = 1) {
+  http
+    .github()
+    .intercept({
+      path: /\/users\/manaflow-glaeda-route(?:%5B|\[)bot(?:%5D|\])$/i,
+      method: 'GET'
+    })
+    .reply(200, APP_BOT, { headers: { 'content-type': 'application/json' } })
+    .times(times)
+}
+
+function setCommentApp(token: string | undefined): void {
+  process.env.CLA_COMMENT_BOT_LOGIN = APP_LOGIN
+  if (token === undefined) delete process.env.CLA_COMMENT_TOKEN
+  else process.env.CLA_COMMENT_TOKEN = token
+}
+
+/** A write on `path` that matches only when `token` carries it. */
+function writeOn(
+  http: MockAgentHarness,
+  method: string,
+  path: string,
+  token: string,
+  reply: any
+) {
+  http
+    .github()
+    .intercept({
+      path,
+      method,
+      headers: { authorization: (value: string) => value.includes(token) }
+    })
+    .reply(method === 'POST' ? 201 : 200, reply, {
+      headers: { 'content-type': 'application/json' }
+    })
+}
+
 describe('prCommentSetup', () => {
   let http: MockAgentHarness
 
@@ -495,5 +538,116 @@ describe('prCommentSetup', () => {
 
     await expect(plan.apply()).rejects.toThrow(/stale.*bot comment|changed/i)
     http.assertClean()
+  })
+
+  describe('the comment App', () => {
+    const map = () => ({
+      signed: [{ name: 'alice', id: 1, pullRequestNo: 42 }],
+      notSigned: [{ name: 'bob', id: 2, pullRequestNo: 42 }],
+      unknown: []
+    })
+    const committers = [
+      { name: 'alice', id: 1, pullRequestNo: 42 },
+      { name: 'bob', id: 2, pullRequestNo: 42 }
+    ]
+    const marker = (user: any) => ({
+      id: 777,
+      body: 'old **CLA Assistant Lite bot** status',
+      user,
+      created_at: '2024-01-02T00:00:00Z',
+      updated_at: '2024-01-02T00:00:00Z'
+    })
+
+    afterEach(() => {
+      delete process.env.CLA_COMMENT_TOKEN
+      delete process.env.CLA_COMMENT_BOT_LOGIN
+    })
+
+    it('writes a new CLA comment on CLA_COMMENT_TOKEN, not GITHUB_TOKEN', async () => {
+      setCommentApp('comment-app-token')
+      listCommentsInterceptor(http, [], 2)
+      writeOn(
+        http,
+        'POST',
+        '/repos/acme/widgets/issues/42/comments',
+        'comment-app-token',
+        { id: 999 }
+      )
+
+      await loadModule()(map(), committers)
+      http.assertClean()
+    })
+
+    it("updates the comment App's own marker on CLA_COMMENT_TOKEN", async () => {
+      setCommentApp('comment-app-token')
+      listCommentsInterceptor(http, [marker(APP_BOT)], 2)
+      canonicalBotInterceptor(http, 2)
+      appBotInterceptor(http, 2)
+      writeOn(
+        http,
+        'PATCH',
+        '/repos/acme/widgets/issues/comments/777',
+        'comment-app-token',
+        { ...marker(APP_BOT), updated_at: '2024-01-03T00:00:00Z' }
+      )
+
+      await loadModule()(map(), committers)
+      http.assertClean()
+    })
+
+    it('still edits a github-actions[bot] marker as github-actions[bot]', async () => {
+      setCommentApp('comment-app-token')
+      const actions = {
+        login: 'github-actions[bot]',
+        id: 41898282,
+        type: 'Bot'
+      }
+      listCommentsInterceptor(http, [marker(actions)], 2)
+      canonicalBotInterceptor(http, 2)
+      appBotInterceptor(http, 2)
+      writeOn(
+        http,
+        'PATCH',
+        '/repos/acme/widgets/issues/comments/777',
+        'test-token',
+        { ...marker(actions), updated_at: '2024-01-03T00:00:00Z' }
+      )
+
+      await loadModule()(map(), committers)
+      http.assertClean()
+    })
+
+    it("with no CLA_COMMENT_TOKEN (a fork head) finds the App's marker and writes on GITHUB_TOKEN", async () => {
+      setCommentApp(undefined)
+      listCommentsInterceptor(http, [marker(APP_BOT)], 2)
+      canonicalBotInterceptor(http, 2)
+      appBotInterceptor(http, 2)
+      writeOn(
+        http,
+        'PATCH',
+        '/repos/acme/widgets/issues/comments/777',
+        'test-token',
+        { ...marker(APP_BOT), updated_at: '2024-01-03T00:00:00Z' }
+      )
+
+      await loadModule()(map(), committers)
+      http.assertClean()
+    })
+
+    it('trusts no App marker when CLA_COMMENT_BOT_LOGIN is unset', async () => {
+      process.env.CLA_COMMENT_TOKEN = 'comment-app-token'
+      listCommentsInterceptor(http, [marker(APP_BOT)], 2)
+      canonicalBotInterceptor(http, 2)
+      writeOn(
+        http,
+        'POST',
+        '/repos/acme/widgets/issues/42/comments',
+        'test-token',
+        { id: 999 }
+      )
+
+      await loadModule()(map(), committers)
+      http.assertClean()
+    })
   })
 })

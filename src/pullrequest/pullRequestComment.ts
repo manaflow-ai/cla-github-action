@@ -1,4 +1,8 @@
-import { octokit } from '../octokit'
+import {
+  getCommentBotLogin,
+  getCommentOctokitClient,
+  octokit
+} from '../octokit'
 import { context } from '@actions/github'
 import signatureWithPRComment from './signatureComment'
 import { commentContent } from './pullRequestCommentContent'
@@ -238,7 +242,8 @@ async function createComment(
   signed: boolean,
   committerMap: CommitterMap
 ): Promise<void> {
-  await octokit.rest.issues
+  const writer = getCommentOctokitClient()
+  await writer.rest.issues
     .createComment({
       owner: context.repo.owner,
       repo: context.repo.repo,
@@ -264,7 +269,10 @@ async function updateComment(
   // red (manaflow-ai/cmux#42518). Skip it and keep the comment as it is.
   if (claBotComment?.body === body) return claBotComment
   try {
-    const response = await octokit.rest.issues.updateComment({
+    const writer = getCommentOctokitClient(
+      claBotComment?.user?.login ?? ACTIONS_BOT_LOGIN
+    )
+    const response = await writer.rest.issues.updateComment({
       owner: context.repo.owner,
       repo: context.repo.repo,
       comment_id: claBotComment.id,
@@ -292,33 +300,41 @@ async function getComment(
     if (markerComments.length === 0) return undefined
 
     // A marker string is public and can be copied by any commenter. Resolve
-    // GitHub's canonical Actions bot account and accept only a marker written
-    // by that API identity. This avoids a hard-coded database ID while still
-    // failing closed if GitHub cannot verify the bot account.
-    const canonicalBot = await octokit.rest.users.getByUsername({
-      username: ACTIONS_BOT_LOGIN
-    })
-    if (
-      canonicalBot.data.type !== 'Bot' ||
-      canonicalBot.data.login.toLowerCase() !== ACTIONS_BOT_LOGIN ||
-      !Number.isSafeInteger(canonicalBot.data.id) ||
-      canonicalBot.data.id <= 0
-    ) {
-      throw new Error(
-        'GitHub did not return the canonical Actions bot identity'
-      )
+    // each trusted bot's canonical account (GitHub's Actions bot, and the
+    // comment App's bot when CLA_COMMENT_BOT_LOGIN names one) and accept only
+    // a marker written by one of those API identities. This avoids a
+    // hard-coded database ID while still failing closed if GitHub cannot
+    // verify a bot account.
+    const logins = [ACTIONS_BOT_LOGIN]
+    const appLogin = getCommentBotLogin()
+    if (appLogin && appLogin !== ACTIONS_BOT_LOGIN) logins.push(appLogin)
+    const bots: { id: number; login: string; type: string }[] = []
+    for (const login of logins) {
+      const canonicalBot = await octokit.rest.users.getByUsername({
+        username: login
+      })
+      if (
+        canonicalBot.data.type !== 'Bot' ||
+        canonicalBot.data.login.toLowerCase() !== login ||
+        !Number.isSafeInteger(canonicalBot.data.id) ||
+        canonicalBot.data.id <= 0
+      ) {
+        throw new Error(`GitHub did not return the canonical ${login} identity`)
+      }
+      bots.push(canonicalBot.data)
     }
 
-    const trusted = markerComments.find(
-      comment =>
-        comment.user?.id === canonicalBot.data.id &&
-        comment.user.login.toLowerCase() ===
-          canonicalBot.data.login.toLowerCase() &&
-        comment.user.type === canonicalBot.data.type
+    const trusted = markerComments.find(comment =>
+      bots.some(
+        bot =>
+          comment.user?.id === bot.id &&
+          comment.user.login.toLowerCase() === bot.login.toLowerCase() &&
+          comment.user.type === bot.type
+      )
     )
     if (!trusted) {
       core.warning(
-        'Ignored a CLA marker comment because it was not written by the canonical GitHub Actions bot.'
+        'Ignored a CLA marker comment because it was not written by a trusted CLA bot.'
       )
     }
     return trusted
